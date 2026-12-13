@@ -1,0 +1,28 @@
+# AI Cybersecurity Digital Twin Configuration
+
+llm:
+  base_url: "http://localhost:1234/v1"
+  model: "auto" # auto-detect via GET /models, or specify model ID
+  temperature: 0.2
+  timeout: 15.0
+
+telemetry:
+  snapshot_interval_seconds: 5
+  lan_scan_ports: [22, 80, 443, 445, 3389, 8000, 8080]
+  lan_scan_timeout: 0.25
+  lan_scan_rate_limit_delay: 0.02
+
+simulation:
+  monte_carlo_trials: 5000
+  max_path_length: 5
+
+prediction:
+  ewma_alpha: 0.35
+  min_history_for_anomaly: 10
+  anomaly_contamination: 0.1
+
+paths:
+  data_dir: "./data"
+  db_path: "./data/twin.db"
+  reports_dir: "./reports"
+  assets_file: "./assets.yaml"
