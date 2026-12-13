@@ -127,9 +127,16 @@ class SandboxApp(tk.Tk):
             self.watch_btn.config(text="Resume Auto-Watch")
             self.status_lbl.config(text="Status: Auto-Watch Paused", fg="#f9e2af")
 
-    def _handle_file(self, path: Path, quarantine_if_unknown: bool = True) -> None:
-        res = fast_triage(path, self.storage, self.cfg)
+    def _handle_file(self, path: Path, quarantine_if_unknown: bool = True, manual: bool = False) -> None:
+        try:
+            res = fast_triage(path, self.storage, self.cfg)
+        except Exception as exc:
+            self.ui_queue.put(("row", (path.name, "ERROR", str(exc))))
+            return
+
         if res.verdict == "SKIPPED":
+            if manual:
+                self.ui_queue.put(("row", (path.name, "SAFE", res.reason)))
             return
 
         if res.verdict == "SAFE":
@@ -183,13 +190,19 @@ class SandboxApp(tk.Tk):
     def scan_file_dialog(self) -> None:
         file_path = filedialog.askopenfilename(title="Select a file to scan")
         if file_path:
-            threading.Thread(target=self._handle_file, args=(Path(file_path), False), daemon=True).start()
+            threading.Thread(
+                target=self._handle_file, args=(Path(file_path), False, True), daemon=True
+            ).start()
 
     def scan_folder_dialog(self) -> None:
         folder_path = filedialog.askdirectory(title="Select a folder to scan")
         if folder_path:
             def _run():
-                for r in scan_folder(Path(folder_path), self.storage, self.cfg):
+                results = scan_folder(Path(folder_path), self.storage, self.cfg)
+                if not results:
+                    self.ui_queue.put(("row", (Path(folder_path).name, "SAFE", "No risky executables/scripts found in folder.")))
+                    return
+                for r in results:
                     self.ui_queue.put(("row", (r.file_name, r.verdict, r.reason)))
             threading.Thread(target=_run, daemon=True).start()
 
