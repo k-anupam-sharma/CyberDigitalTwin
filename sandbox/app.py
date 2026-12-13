@@ -164,21 +164,36 @@ class SandboxApp(tk.Tk):
             return
 
         if res.verdict == "SKIPPED":
-            self.ui_queue.put(("pipeline", (path.name, "Skipped (Non-exe)", "PASSED", "Not Needed", "Skipped")))
-            if manual:
-                self.ui_queue.put(("row", (path.name, "SAFE", res.reason)))
-                self.ui_queue.put(("ai_clear", None))
-                self.ui_queue.put((
-                    "ai_token",
-                    f"File: {path.name}\nPath: {res.file_path}\nSize: {res.size_bytes:,} bytes\n"
-                    f"SHA-256: {res.sha256}\nSignature: {res.signature_status}\nVerdict: SAFE (Non-executable)\n",
-                ))
+            if not manual:
+                self.ui_queue.put(("pipeline", (path.name, "Skipped (Non-exe)", "PASSED", "Not Needed", "Skipped")))
+                return
+            self.ui_queue.put(("pipeline", (path.name, "Non-executable", "PASSED", "Running Twin...", "Waiting")))
+            twin_res = analyze_in_twin(path, res.sha256, self.storage)
+            sbx_status = f"DONE ({twin_res['verdict']})"
+            self.ui_queue.put(("pipeline", (path.name, "Non-executable", "PASSED", sbx_status, "Streaming...")))
+            self.ui_queue.put(("row", (path.name, twin_res["verdict"], f"{res.reason} | {twin_res['recommendation']}")))
+            self.ui_queue.put(("ai_clear", None))
+            facts = {"file": path.name, "size_bytes": res.size_bytes, "sha256": res.sha256, "triage": res.reason, "sandbox": twin_res}
+            for tok in self.analyst.explain(facts):
+                self.ui_queue.put(("ai_token", tok))
+            self.ui_queue.put(("pipeline", (path.name, "Non-executable", "PASSED", sbx_status, "Done")))
             return
 
         if res.verdict == "SAFE":
-            self.ui_queue.put(("pipeline", (path.name, "PASSED (Trusted)", "PASSED (Clean)", "Not Needed", "Skipped")))
-            self.ui_queue.put(("row", (path.name, "SAFE", res.reason)))
-            send_windows_notification("Safe Download", f"{path.name} is verified safe.", "Info")
+            if not manual:
+                self.ui_queue.put(("pipeline", (path.name, "PASSED (Trusted)", "PASSED (Clean)", "Not Needed", "Skipped")))
+                self.ui_queue.put(("row", (path.name, "SAFE", res.reason)))
+                send_windows_notification("Safe Download", f"{path.name} is verified safe.", "Info")
+                return
+            self.ui_queue.put(("pipeline", (path.name, "PASSED (Trusted)", "PASSED (Clean)", "Running Twin...", "Waiting")))
+            twin_res = analyze_in_twin(path, res.sha256, self.storage)
+            self.ui_queue.put(("pipeline", (path.name, "PASSED (Trusted)", "PASSED (Clean)", f"PASSED ({twin_res['verdict']})", "Streaming...")))
+            self.ui_queue.put(("row", (path.name, "SAFE", f"{res.reason} | Entropy: {twin_res['entropy']}")))
+            self.ui_queue.put(("ai_clear", None))
+            facts = {"file": path.name, "sha256": res.sha256, "triage": res.reason, "sandbox": twin_res}
+            for tok in self.analyst.explain(facts):
+                self.ui_queue.put(("ai_token", tok))
+            self.ui_queue.put(("pipeline", (path.name, "PASSED (Trusted)", "PASSED (Clean)", f"PASSED ({twin_res['verdict']})", "Done")))
             return
 
         target_path = path
@@ -245,15 +260,22 @@ class SandboxApp(tk.Tk):
                     if not results:
                         self.ui_queue.put(("row", (Path(folder_path).name, "SAFE", "No risky executables/scripts found in folder.")))
                         return
+                    last_facts = None
                     for r in results:
-                        if r.verdict == "NEEDS_SANDBOX":
-                            self.ui_queue.put(("pipeline", (r.file_name, f"{r.signature_status}", "Clean (Unknown)", "Running Twin...", "Waiting")))
-                            twin_res = analyze_in_twin(Path(r.file_path), r.sha256, self.storage)
-                            verdict = twin_res["verdict"]
-                            self.ui_queue.put(("pipeline", (r.file_name, f"{r.signature_status}", "Clean (Unknown)", verdict, "Done")))
-                            self.ui_queue.put(("row", (r.file_name, verdict, f"{twin_res['recommendation']} | SHA-256: {r.sha256[:16]}...")))
-                        else:
-                            self.ui_queue.put(("row", (r.file_name, r.verdict, f"{r.reason} | SHA-256: {r.sha256[:16]}...")))
+                        self.ui_queue.put(("pipeline", (r.file_name, f"{r.signature_status}", "Checked", "Running Twin...", "Waiting")))
+                        twin_res = analyze_in_twin(Path(r.file_path), r.sha256, self.storage)
+                        verdict = "UNSAFE" if r.verdict == "UNSAFE" else twin_res["verdict"]
+                        self.ui_queue.put(("pipeline", (r.file_name, f"{r.signature_status}", "Checked", verdict, "Queued")))
+                        self.ui_queue.put(("row", (r.file_name, verdict, f"{twin_res['recommendation']} | SHA-256: {r.sha256[:16]}...")))
+                        if verdict in ("UNSAFE", "SUSPICIOUS") or last_facts is None:
+                            last_facts = {"file": r.file_name, "sha256": r.sha256, "triage": r.reason, "sandbox": twin_res}
+
+                    if last_facts:
+                        self.ui_queue.put(("pipeline", (last_facts["file"], "Done", "Done", "Done", "Streaming...")))
+                        self.ui_queue.put(("ai_clear", None))
+                        for tok in self.analyst.explain(last_facts):
+                            self.ui_queue.put(("ai_token", tok))
+                        self.ui_queue.put(("pipeline", (last_facts["file"], "Done", "Done", "Done", "Done")))
                 except Exception as exc:
                     self.ui_queue.put(("row", (Path(folder_path).name, "ERROR", str(exc))))
             threading.Thread(target=_run, daemon=True).start()
