@@ -82,6 +82,26 @@ class SandboxApp(tk.Tk):
         ttk.Button(btn_frame, text="Scan File", command=self.scan_file_dialog).pack(side=tk.LEFT, padx=4)
         ttk.Button(btn_frame, text="Scan Folder", command=self.scan_folder_dialog).pack(side=tk.LEFT, padx=4)
 
+        # Live Pipeline Tracker
+        pipe_frame = tk.LabelFrame(
+            self, text="Live Check Pipeline (Real-Time)", fg="#89b4fa", bg="#1e1e2e", font=("Segoe UI", 9, "bold"), padx=8, pady=6
+        )
+        pipe_frame.pack(fill=tk.X, padx=12, pady=(0, 6))
+
+        self.pipe_file_lbl = tk.Label(pipe_frame, text="Current File: Idle", fg="#cdd6f4", bg="#1e1e2e", font=("Segoe UI", 9, "bold"))
+        self.pipe_file_lbl.pack(anchor=tk.W)
+
+        stages_row = tk.Frame(pipe_frame, bg="#1e1e2e")
+        stages_row.pack(fill=tk.X, pady=(4, 0))
+        self.stage_sig_lbl = tk.Label(stages_row, text="1. Digital Signature: Idle", fg="#a6adc8", bg="#313244", padx=8, pady=4)
+        self.stage_sig_lbl.pack(side=tk.LEFT, padx=(0, 6))
+        self.stage_sha_lbl = tk.Label(stages_row, text="2. SHA-256 Fingerprint: Idle", fg="#a6adc8", bg="#313244", padx=8, pady=4)
+        self.stage_sha_lbl.pack(side=tk.LEFT, padx=(0, 6))
+        self.stage_sbx_lbl = tk.Label(stages_row, text="3. Digital Twin Sandbox: Idle", fg="#a6adc8", bg="#313244", padx=8, pady=4)
+        self.stage_sbx_lbl.pack(side=tk.LEFT, padx=(0, 6))
+        self.stage_ai_lbl = tk.Label(stages_row, text="4. AI Analyst: Idle", fg="#a6adc8", bg="#313244", padx=8, pady=4)
+        self.stage_ai_lbl.pack(side=tk.LEFT)
+
         # Results Table
         cols = ("file", "verdict", "reason")
         self.tree = ttk.Treeview(self, columns=cols, show="headings", height=12)
@@ -114,6 +134,13 @@ class SandboxApp(tk.Tk):
             elif kind == "ai_token":
                 self.ai_box.insert(tk.END, payload)
                 self.ai_box.see(tk.END)
+            elif kind == "pipeline":
+                file_name, sig_txt, sha_txt, sbx_txt, ai_txt = payload
+                self.pipe_file_lbl.config(text=f"Current File: {file_name}")
+                self.stage_sig_lbl.config(text=f"1. Digital Signature: {sig_txt}")
+                self.stage_sha_lbl.config(text=f"2. SHA-256 Fingerprint: {sha_txt}")
+                self.stage_sbx_lbl.config(text=f"3. Digital Twin Sandbox: {sbx_txt}")
+                self.stage_ai_lbl.config(text=f"4. AI Analyst: {ai_txt}")
         self.after(150, self._process_queue)
 
     def toggle_watch(self) -> None:
@@ -128,13 +155,16 @@ class SandboxApp(tk.Tk):
             self.status_lbl.config(text="Status: Auto-Watch Paused", fg="#f9e2af")
 
     def _handle_file(self, path: Path, quarantine_if_unknown: bool = True, manual: bool = False) -> None:
+        self.ui_queue.put(("pipeline", (path.name, "Checking...", "Checking...", "Waiting", "Waiting")))
         try:
             res = fast_triage(path, self.storage, self.cfg)
         except Exception as exc:
+            self.ui_queue.put(("pipeline", (path.name, "Error", "Error", "Skipped", "Skipped")))
             self.ui_queue.put(("row", (path.name, "ERROR", str(exc))))
             return
 
         if res.verdict == "SKIPPED":
+            self.ui_queue.put(("pipeline", (path.name, "Skipped (Non-exe)", "PASSED", "Not Needed", "Skipped")))
             if manual:
                 self.ui_queue.put(("row", (path.name, "SAFE", res.reason)))
                 self.ui_queue.put(("ai_clear", None))
@@ -146,6 +176,7 @@ class SandboxApp(tk.Tk):
             return
 
         if res.verdict == "SAFE":
+            self.ui_queue.put(("pipeline", (path.name, "PASSED (Trusted)", "PASSED (Clean)", "Not Needed", "Skipped")))
             self.ui_queue.put(("row", (path.name, "SAFE", res.reason)))
             send_windows_notification("Safe Download", f"{path.name} is verified safe.", "Info")
             return
@@ -162,13 +193,17 @@ class SandboxApp(tk.Tk):
                 pass
 
         if res.verdict == "UNSAFE":
+            self.ui_queue.put(("pipeline", (path.name, "Failed", "FAILED (Malware)", "Blocked", "Explaining...")))
             self.ui_queue.put(("row", (path.name, "UNSAFE", res.reason)))
             send_windows_notification("UNSAFE FILE BLOCKED", f"{path.name}: {res.reason}", "Error")
             return
 
         # NEEDS_SANDBOX -> Run Digital Twin Sandbox + AI Analyst
+        self.ui_queue.put(("pipeline", (path.name, f"{res.signature_status}", "Clean (Unknown)", "Running Twin...", "Waiting")))
         twin_res = analyze_in_twin(target_path, res.sha256, self.storage)
         verdict = twin_res["verdict"]
+        sbx_status = "PASSED" if verdict == "LIKELY_SAFE" else f"FLAGGED ({verdict})"
+        self.ui_queue.put(("pipeline", (path.name, f"{res.signature_status}", "Clean (Unknown)", sbx_status, "Streaming...")))
         self.ui_queue.put(("row", (path.name, verdict, twin_res["recommendation"])))
 
         icon = "Error" if verdict == "UNSAFE" else ("Warning" if verdict == "SUSPICIOUS" else "Info")
@@ -178,6 +213,7 @@ class SandboxApp(tk.Tk):
         facts = {"file": path.name, "sha256": res.sha256, "triage": res.reason, "sandbox": twin_res}
         for tok in self.analyst.explain(facts):
             self.ui_queue.put(("ai_token", tok))
+        self.ui_queue.put(("pipeline", (path.name, f"{res.signature_status}", "Clean (Unknown)", sbx_status, "Done")))
 
     def _watch_loop(self) -> None:
         watch_dir = Path(self.cfg.watcher.watch_dir).expanduser().resolve()
@@ -210,7 +246,14 @@ class SandboxApp(tk.Tk):
                         self.ui_queue.put(("row", (Path(folder_path).name, "SAFE", "No risky executables/scripts found in folder.")))
                         return
                     for r in results:
-                        self.ui_queue.put(("row", (r.file_name, r.verdict, f"{r.reason} | SHA-256: {r.sha256[:16]}...")))
+                        if r.verdict == "NEEDS_SANDBOX":
+                            self.ui_queue.put(("pipeline", (r.file_name, f"{r.signature_status}", "Clean (Unknown)", "Running Twin...", "Waiting")))
+                            twin_res = analyze_in_twin(Path(r.file_path), r.sha256, self.storage)
+                            verdict = twin_res["verdict"]
+                            self.ui_queue.put(("pipeline", (r.file_name, f"{r.signature_status}", "Clean (Unknown)", verdict, "Done")))
+                            self.ui_queue.put(("row", (r.file_name, verdict, f"{twin_res['recommendation']} | SHA-256: {r.sha256[:16]}...")))
+                        else:
+                            self.ui_queue.put(("row", (r.file_name, r.verdict, f"{r.reason} | SHA-256: {r.sha256[:16]}...")))
                 except Exception as exc:
                     self.ui_queue.put(("row", (Path(folder_path).name, "ERROR", str(exc))))
             threading.Thread(target=_run, daemon=True).start()
