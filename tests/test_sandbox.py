@@ -54,3 +54,21 @@ def test_parallel_folder_scan_uses_cache(tmp_path: Path):
     r1 = scan_folder(tmp_path, storage, cfg)
     assert len(r1) == 1
     assert r1[0].file_name == "app.exe"
+
+
+def test_docx_macro_detection(tmp_path: Path):
+    import zipfile
+
+    storage = SandboxStorage(tmp_path / "test.db")
+    clean_docx = tmp_path / "clean.docx"
+    with zipfile.ZipFile(clean_docx, "w") as zf:
+        zf.writestr("word/document.xml", "<w:document>Hello</w:document>")
+    res_clean = analyze_in_twin(clean_docx, compute_sha256(clean_docx), storage, auto_launch_wsb=False)
+    assert res_clean["verdict"] == "SAFE"
+
+    macro_docx = tmp_path / "evil.docx"
+    with zipfile.ZipFile(macro_docx, "w") as zf:
+        zf.writestr("word/vbaProject.bin", b"macro-bytes")
+    res_macro = analyze_in_twin(macro_docx, compute_sha256(macro_docx), storage, auto_launch_wsb=False)
+    assert res_macro["verdict"] == "SUSPICIOUS"
+    assert any("VBA Macro" in i for i in res_macro["indicators"])
