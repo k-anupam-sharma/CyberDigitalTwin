@@ -58,14 +58,19 @@ def analyze_in_twin(
 
     entropy = round(_shannon_entropy(data), 2)
     found = [ind.decode("ascii", errors="ignore") for ind in SUSPICIOUS_INDICATORS if ind.lower() in data.lower()]
+    ext = file_path.suffix.lower()
+    is_binary_exec = ext in (".exe", ".dll", ".scr", ".msi", ".sys")
 
-    if len(found) >= 2 or (entropy >= 7.2 and len(found) >= 1):
+    if len(found) >= 2 or (is_binary_exec and entropy >= 7.2 and len(found) >= 1):
         verdict = "UNSAFE"
         recommendation = "DO NOT INSTALL. High-risk behavior indicators detected."
         storage.add_bad_hash(sha256, "DigitalTwin-Sandbox", f"Indicators: {', '.join(found[:3])}")
-    elif entropy >= 7.2 or len(found) == 1:
+    elif (is_binary_exec and entropy >= 7.2) or len(found) == 1:
         verdict = "SUSPICIOUS"
         recommendation = "Caution: Unsigned file with packed code or system-level APIs. Test in Windows Sandbox first."
+    elif not is_binary_exec and ext not in (".bat", ".cmd", ".ps1", ".vbs", ".js"):
+        verdict = "SAFE"
+        recommendation = "Standard non-executable file (compression is normal); no malicious indicators found."
     else:
         verdict = "LIKELY_SAFE"
         recommendation = "No obvious malicious indicators found, but file is unsigned. Install only if you trust the source."
