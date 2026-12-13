@@ -39,6 +39,12 @@ flowchart TD
 
 ## 🚀 Usage
 
+- **Launch the Windows Desktop App (Auto-Watches Downloads + System Notifications):**
+  ```powershell
+  python -m sandbox.app
+  ```
+- **Or use the Terminal CLI:**
+
 - **Watch Downloads in real time:**
   ```powershell
   python -m sandbox.cli watch
