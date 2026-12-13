@@ -17,6 +17,7 @@ from sandbox.storage import SandboxStorage
 class TriageResult(BaseModel):
     file_path: str
     file_name: str
+    size_bytes: int = 0
     sha256: str
     signature_status: str
     publisher: str | None = None
@@ -79,18 +80,20 @@ def fast_triage(
     3. Compute SHA-256 and check Bad Monster List & Trusted List
     4. Check Windows Digital Signature
     """
+    stat = file_path.stat()
     ext = file_path.suffix.lower()
     if ext not in [e.lower() for e in config.watcher.risky_extensions]:
+        sha256 = compute_sha256(file_path)
         return TriageResult(
             file_path=str(file_path),
             file_name=file_path.name,
-            sha256="",
-            signature_status="Skipped",
+            size_bytes=stat.st_size,
+            sha256=sha256,
+            signature_status="NotExecutable",
             verdict="SKIPPED",
-            reason=f"Harmless extension ({ext or 'none'})",
+            reason=f"Non-executable file ({ext or 'none'}), Size: {stat.st_size:,} bytes, SHA-256: {sha256[:16]}...",
         )
 
-    stat = file_path.stat()
     cached = storage.get_cached_scan(str(file_path), stat.st_mtime, stat.st_size)
     if cached:
         return TriageResult(

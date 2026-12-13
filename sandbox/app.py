@@ -137,6 +137,12 @@ class SandboxApp(tk.Tk):
         if res.verdict == "SKIPPED":
             if manual:
                 self.ui_queue.put(("row", (path.name, "SAFE", res.reason)))
+                self.ui_queue.put(("ai_clear", None))
+                self.ui_queue.put((
+                    "ai_token",
+                    f"File: {path.name}\nPath: {res.file_path}\nSize: {res.size_bytes:,} bytes\n"
+                    f"SHA-256: {res.sha256}\nSignature: {res.signature_status}\nVerdict: SAFE (Non-executable)\n",
+                ))
             return
 
         if res.verdict == "SAFE":
@@ -198,12 +204,15 @@ class SandboxApp(tk.Tk):
         folder_path = filedialog.askdirectory(title="Select a folder to scan")
         if folder_path:
             def _run():
-                results = scan_folder(Path(folder_path), self.storage, self.cfg)
-                if not results:
-                    self.ui_queue.put(("row", (Path(folder_path).name, "SAFE", "No risky executables/scripts found in folder.")))
-                    return
-                for r in results:
-                    self.ui_queue.put(("row", (r.file_name, r.verdict, r.reason)))
+                try:
+                    results = scan_folder(Path(folder_path), self.storage, self.cfg)
+                    if not results:
+                        self.ui_queue.put(("row", (Path(folder_path).name, "SAFE", "No risky executables/scripts found in folder.")))
+                        return
+                    for r in results:
+                        self.ui_queue.put(("row", (r.file_name, r.verdict, f"{r.reason} | SHA-256: {r.sha256[:16]}...")))
+                except Exception as exc:
+                    self.ui_queue.put(("row", (Path(folder_path).name, "ERROR", str(exc))))
             threading.Thread(target=_run, daemon=True).start()
 
 
