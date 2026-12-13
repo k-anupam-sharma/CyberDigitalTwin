@@ -43,45 +43,44 @@ def _build_layout(
     layout = Layout()
     layout.split_column(
         Layout(name="header", size=3),
-        Layout(name="body", ratio=1),
-        Layout(name="footer", size=10),
+        Layout(name="body", ratio=5),
+        Layout(name="footer", ratio=2, minimum_size=6),
     )
     layout["body"].split_row(
         Layout(name="left", ratio=1),
         Layout(name="right", ratio=1),
     )
     layout["left"].split_column(
-        Layout(name="summary", size=10),
-        Layout(name="events", ratio=1),
+        Layout(name="summary", ratio=1, minimum_size=7),
+        Layout(name="events", ratio=1, minimum_size=6),
     )
     layout["right"].split_column(
-        Layout(name="risks", ratio=1),
-        Layout(name="paths", size=10),
+        Layout(name="risks", ratio=2, minimum_size=8),
+        Layout(name="paths", ratio=1, minimum_size=6),
     )
 
     # Header
     cache_note = "Cache: OK" if sync_status else "Cache: Empty (run `sync`)"
     header_txt = Text(
-        f" AI Cybersecurity Digital Twin | Host: {snapshot.hostname} ({snapshot.os_name}) | {cache_note} | Press 'q' to quit ",
+        f" AI Cybersecurity Digital Twin | {snapshot.hostname} ({snapshot.os_name}) | {cache_note} | Press 'q' to quit ",
         style="bold white on blue",
     )
     layout["header"].update(Panel(header_txt, border_style="blue"))
 
     # Twin Summary
     summary_table = Table.grid(padding=(0, 1))
-    summary_table.add_column(style="bold cyan")
-    summary_table.add_column()
-    summary_table.add_row("Timestamp:", snapshot.timestamp[:19] + "Z")
-    summary_table.add_row("Listening Ports:", str(len(snapshot.listening_ports)))
+    summary_table.add_column(style="bold cyan", no_wrap=True)
+    summary_table.add_column(overflow="ellipsis")
+    summary_table.add_row("Updated:", snapshot.timestamp[11:19] + " UTC")
+    summary_table.add_row("Open Ports:", str(len(snapshot.listening_ports)))
     summary_table.add_row("Processes:", str(len(snapshot.processes)))
-    summary_table.add_row("Active Conns:", str(len(snapshot.connections)))
-    summary_table.add_row("Users:", ", ".join(snapshot.logged_in_users) or "N/A")
+    summary_table.add_row("Connections:", str(len(snapshot.connections)))
     summary_table.add_row("Anomalies:", anomaly_info.get("message", "N/A"))
     layout["summary"].update(Panel(summary_table, title="Twin Summary", border_style="cyan"))
 
     # Live Events
     ev_lines = []
-    for e in events[-10:]:
+    for e in events[-5:]:
         color = "red" if e.severity == "high" else ("yellow" if e.severity == "medium" else "green")
         ev_lines.append(f"[{color}][{e.timestamp[11:19]}] {e.description}[/{color}]")
     layout["events"].update(
@@ -89,16 +88,16 @@ def _build_layout(
     )
 
     # Top Risks Table
-    risk_table = Table(expand=True)
-    risk_table.add_column("Asset", style="bold")
-    risk_table.add_column("Prob", justify="right")
-    risk_table.add_column("Crit", justify="right")
-    risk_table.add_column("Impact", justify="right")
-    risk_table.add_column("Trend", justify="center")
-    for r in risks[:8]:
+    risk_table = Table(expand=True, box=None, padding=(0, 1))
+    risk_table.add_column("Asset", style="bold", no_wrap=True, overflow="ellipsis")
+    risk_table.add_column("Prob", justify="right", no_wrap=True)
+    risk_table.add_column("Crit", justify="right", no_wrap=True)
+    risk_table.add_column("Impact", justify="right", no_wrap=True)
+    risk_table.add_column("Trend", justify="center", no_wrap=True)
+    for r in risks[:6]:
         imp_style = "red" if r.expected_impact >= 4.0 else ("yellow" if r.expected_impact >= 2.0 else "green")
         risk_table.add_row(
-            r.label[:28],
+            r.label[:24],
             f"{r.compromise_probability:.1%}",
             f"{r.criticality:.1f}",
             f"[{imp_style}]{r.expected_impact:.2f}[/{imp_style}]",
@@ -108,18 +107,24 @@ def _build_layout(
 
     # Attack Path Viewer
     path_lines = []
-    for r in risks[:3]:
+    for r in risks[:2]:
         if r.top_paths:
             p = r.top_paths[0]
             chain = " -> ".join(p.nodes)
             tech = p.mitre_techniques[0] if p.mitre_techniques else "N/A"
-            path_lines.append(f"[bold]{r.label}[/bold] ({p.probability:.1%}): {chain}\n  MITRE: {tech}")
+            path_lines.append(f"[bold]{r.label[:22]}[/bold] ({p.probability:.1%}): {chain}\n  MITRE: {tech}")
     layout["paths"].update(
         Panel("\n".join(path_lines) or "No attack paths sampled.", title="Attack Path Viewer", border_style="magenta")
     )
 
     # AI Analyst
-    layout["footer"].update(Panel(ai_text or "Waiting for analysis...", title="AI Analyst (LM Studio)", border_style="green"))
+    layout["footer"].update(
+        Panel(
+            Text(ai_text.strip() or "Waiting for analysis...", overflow="fold"),
+            title="AI Analyst (LM Studio)",
+            border_style="green",
+        )
+    )
     return layout
 
 
