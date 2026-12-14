@@ -11,6 +11,7 @@ class WatcherConfig(BaseModel):
     watch_dir: str = "~/Downloads"
     quarantine_dir: str = "./quarantine"
     poll_interval_seconds: float = 2.0
+    trust_valid_signatures: bool = True
     risky_extensions: list[str] = Field(
         default_factory=lambda: [".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".dll", ".scr"]
     )
@@ -29,7 +30,14 @@ class LLMConfig(BaseModel):
     base_url: str = "http://localhost:1234/v1"
     model: str = "auto"
     temperature: float = 0.2
-    timeout: float = 15.0
+    timeout: float = 60.0
+
+
+class WindowsSandboxConfig(BaseModel):
+    enabled: bool = True
+    timeout_seconds: int = 120
+    observation_seconds: int = 15
+    auto_close: bool = True
 
 
 class PathsConfig(BaseModel):
@@ -40,6 +48,7 @@ class PathsConfig(BaseModel):
 class SandboxConfig(BaseModel):
     watcher: WatcherConfig = Field(default_factory=WatcherConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
+    windows_sandbox: WindowsSandboxConfig = Field(default_factory=WindowsSandboxConfig)
     paths: PathsConfig = Field(default_factory=PathsConfig)
 
 

@@ -14,7 +14,7 @@ from sandbox.feeds import sync_bad_hashes
 from sandbox.llm import LMStudioAnalyst
 from sandbox.scanner import fast_triage, scan_folder
 from sandbox.storage import SandboxStorage
-from sandbox.twin_sandbox import analyze_in_twin
+from sandbox.twin_sandbox import RUNNABLE_WSB_EXTENSIONS, analyze_in_twin
 
 app = typer.Typer(help="AI Cybersecurity Digital Twin / Download Sandbox")
 console = Console()
@@ -68,14 +68,40 @@ def scan(
 
     console.print(table)
 
+    wsb_budget = 5 if cfg.windows_sandbox.enabled else 0
+    wsb_used = 0
+    sandbox_targets.sort(
+        key=lambda r: 0 if Path(r.file_path).suffix.lower() in RUNNABLE_WSB_EXTENSIONS else 1
+    )
     for r in sandbox_targets:
         console.print(f"\n[bold yellow]Running Digital Twin Sandbox on:[/bold yellow] {r.file_name}")
-        twin_res = analyze_in_twin(Path(r.file_path), r.sha256, storage)
+        is_runnable = Path(r.file_path).suffix.lower() in RUNNABLE_WSB_EXTENSIONS
+        launch_wsb_now = is_runnable and wsb_used < wsb_budget
+        if launch_wsb_now:
+            wsb_used += 1
+        twin_res = analyze_in_twin(
+            Path(r.file_path),
+            r.sha256,
+            storage,
+            auto_launch_wsb=launch_wsb_now,
+            wsb_timeout_seconds=cfg.windows_sandbox.timeout_seconds,
+            wsb_observation_seconds=cfg.windows_sandbox.observation_seconds,
+            wsb_auto_close=cfg.windows_sandbox.auto_close,
+        )
+        wsb_info = ""
+        wsb_res = twin_res.get("windows_sandbox_result")
+        if wsb_res and wsb_res.get("completed"):
+            wsb_info = (
+                f"\nWindows Sandbox: {wsb_res.get('verdict')} "
+                f"(Canaries intact: {wsb_res.get('canary_intact')}, "
+                f"Spawned procs: {len(wsb_res.get('spawned_processes') or [])}, "
+                f"Duration: {wsb_res.get('duration_seconds')}s)"
+            )
         console.print(
             Panel(
                 f"Verdict: [bold]{twin_res['verdict']}[/bold]\n"
                 f"Entropy: {twin_res['entropy']} | Indicators: {twin_res['indicators'] or 'None'}\n"
-                f"Recommendation: {twin_res['recommendation']}",
+                f"Recommendation: {twin_res['recommendation']}{wsb_info}",
                 title=f"Digital Twin Result: {r.file_name}",
                 border_style="magenta",
             )
@@ -135,7 +161,15 @@ def watch(
                     console.print(f"[bold red][BLOCKED -> QUARANTINE][/bold red] {p.name} — {res.reason}")
                 else:
                     console.print(f"[yellow][QUARANTINED -> TESTING IN TWIN][/yellow] {p.name}")
-                    twin_res = analyze_in_twin(q_path, res.sha256, storage)
+                    twin_res = analyze_in_twin(
+                        q_path,
+                        res.sha256,
+                        storage,
+                        auto_launch_wsb=cfg.windows_sandbox.enabled,
+                        wsb_timeout_seconds=cfg.windows_sandbox.timeout_seconds,
+                        wsb_observation_seconds=cfg.windows_sandbox.observation_seconds,
+                        wsb_auto_close=cfg.windows_sandbox.auto_close,
+                    )
                     console.print(f"  Twin Verdict: [bold]{twin_res['verdict']}[/bold] — {twin_res['recommendation']}")
                     facts = {"file": p.name, "sha256": res.sha256, "triage": res.reason, "sandbox": twin_res}
                     console.print("  [green]AI Analyst:[/green] ", end="")
